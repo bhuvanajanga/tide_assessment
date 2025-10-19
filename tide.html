@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Nearest Coast — Next Tides</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="" crossorigin=""/>
+  <!-- Simple styling -->
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --accent:#06b6d4; --muted:#94a3b8; --glass: rgba(255,255,255,0.03);
+      color-scheme: dark;
+    }
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial;}
+    body{background: linear-gradient(180deg,#071023 0%, #07172b 100%); color:#e6f0f2; padding:18px; box-sizing:border-box;}
+    .container{max-width:980px;margin:0 auto;}
+    header{display:flex;align-items:center;gap:16px;margin-bottom:14px;}
+    header h1{margin:0;font-size:1.25rem}
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,23,0.5);margin-bottom:12px;}
+    .grid{display:grid;grid-template-columns:1fr 360px;gap:12px;}
+    .info-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;}
+    .small{font-size:0.85rem;color:var(--muted)}
+    #map{height:260px;border-radius:10px;overflow:hidden}
+    .tide-list{display:flex;flex-direction:column;gap:8px}
+    .event{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:8px;background:var(--glass)}
+    .high{border-left:4px solid #60a5fa;padding-left:10px}
+    .low{border-left:4px solid #fca5a5;padding-left:10px}
+    .actions{display:flex;gap:8px;flex-wrap:wrap}
+    button{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 10px;border-radius:8px;color:inherit;cursor:pointer}
+    button.primary{background:linear-gradient(90deg,var(--accent),#60a5fa);color:#022; border:none}
+    #chart{height:160px}
+    footer{margin-top:12px;font-size:0.85rem;color:var(--muted)}
+    @media (max-width:880px){ .grid{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none"><path d="M12 2v20" stroke="#06b6d4" stroke-width="1.5" stroke-linecap="round"/><path d="M4 8c2 6 7 10 8 10s6-4 8-10" stroke="#60a5fa" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <div>
+        <h1>Nearest Coast — Next Tides</h1>
+        <div class="small">Auto-detects your location • Shows next high & low tides • Includes map, chart, and recommendations</div>
+      </div>
+    </header>
+
+    <div id="status" class="card small">Initializing…</div>
+
+    <div class="grid">
+      <section class="card" id="main">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <h2 id="coast-name" style="margin:0 0 6px 0;">—</h2>
+            <div id="coast-location" class="small">—</div>
+          </div>
+          <div class="actions">
+            <button id="use-last">Use Saved Location</button>
+            <button id="clear-last">Clear Saved</button>
+            <button id="refresh" class="primary">Refresh</button>
+          </div>
+        </div>
+
+        <hr style="border:none;height:1px;background:rgba(255,255,255,0.03);margin:12px 0" />
+
+        <div class="info-row">
+          <div style="flex:1">
+            <div class="small">Current time (your timezone)</div>
+            <div id="now" style="font-weight:600;margin-top:4px">—</div>
+          </div>
+          <div style="width:300px">
+            <div class="small">Next tide in</div>
+            <div id="next-in" style="font-weight:600;margin-top:4px">—</div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px" id="tides-block">
+          <div class="small" style="margin-bottom:8px">Upcoming tide events</div>
+          <div class="tide-list" id="tide-list">
+            <!-- events -->
+          </div>
+        </div>
+
+        <div style="margin-top:12px">
+          <canvas id="chart"></canvas>
+        </div>
+
+        <div style="margin-top:12px" id="recommendation" class="small"></div>
+      </section>
+
+      <aside class="card">
+        <div class="small">Map</div>
+        <div id="map"></div>
+        <hr style="border:none;height:1px;background:rgba(255,255,255,0.03);margin:12px 0" />
+        <div class="small">Settings & Info</div>
+        <div style="margin-top:8px">
+          <label class="small">WorldTides API Key (optional)</label>
+          <input id="wtd-key" placeholder="Paste API key, or leave blank for mock" style="width:100%;margin-top:6px;padding:8px;border-radius:8px;background:transparent;border:1px solid rgba(255,255,255,0.05);color:inherit" />
+          <div class="small" style="margin-top:8px">Notes: If you supply a WorldTides API key we will fetch real tide times. Without it the app uses simulated data for demo.</div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="card small">
+      How it works: location → reverse geocode to identify nearest coast/water → request tide times for lat/lon → display next high/low and chart. Timezone handled by your browser. Built with Leaflet, Chart.js and Moment.js.
+    </footer>
+  </div>
+
+  <!-- Libraries (CDN) -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/moment@2.29.4/moment.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/moment-timezone@0.5.43/builds/moment-timezone-with-data.min.js"></script>
+
+  <script>
+  /* ===========================
+     Configuration & helpers
+     =========================== */
+
+  // ---- USER EDIT: If you already have a WorldTides API key, you can paste it in the input box in the UI.
+  // WorldTides endpoint format:
+  // https://www.worldtides.info/api?heights&lat={lat}&lon={lon}&key=YOUR_KEY&start=unix&length=86400
+  // See https://www.worldtides.info/ for API docs and required key.
+
+  const appState = {
+    lat: null, lon: null,
+    coastName: null,
+    coastDisplay: null,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    cachedTideResponse: null
+  };
+
+  const STATUS = document.getElementById('status');
+  const COAST_NAME = document.getElementById('coast-name');
+  const COAST_LOC = document.getElementById('coast-location');
+  const NOW = document.getElementById('now');
+  const NEXT_IN = document.getElementById('next-in');
+  const TIDE_LIST = document.getElementById('tide-list');
+  const RECOMM = document.getElementById('recommendation');
+  const MAP_DIV = document.getElementById('map');
+  const WTD_KEY_INPUT = document.getElementById('wtd-key');
+
+  // Local storage keys
+  const LS_LOC_KEY = 'nearest_coast_last_location_v1';
+  const LS_CACHE_KEY = 'nearest_coast_last_tides_v1';
+
+  function setStatus(s){ STATUS.textContent = s; }
+  function fmtLocal(unixSeconds){
+    return moment.unix(unixSeconds).tz(appState.timezone).format('llll'); // e.g. Tue, Apr 4, 2025 4:46 PM
+  }
+  function fmtShort(unixSeconds){
+    return moment.unix(unixSeconds).tz(appState.timezone).format('ddd, HH:mm');
+  }
+
+  /* ===========================
+     Map setup (Leaflet)
+     =========================== */
+  const map = L.map(MAP_DIV, { zoomControl: true, attributionControl: false }).setView([20, 0], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19}).addTo(map);
+  const userMarker = L.marker([0,0]).addTo(map);
+  const coastMarker = L.marker([0,0], {opacity:0.9}).addTo(map);
+
+  /* ===========================
+     Small chart for tide levels
+     =========================== */
+  let tideChart = null;
+  function drawChart(points){
+    // points: array of {t: unix, h: height}
+    const labels = points.map(p => moment.unix(p.t).tz(appState.timezone).format('MMM D HH:mm'));
+    const data = points.map(p => p.h);
+    const ctx = document.getElementById('chart').getContext('2d');
+    if(tideChart) tideChart.destroy();
+    tideChart = new Chart(ctx, {
+      type: 'line',
+      data: { labels, datasets: [{ label: 'Tide (m)', data, tension:0.3, fill:true, pointRadius:3 }] },
+      options: { responsive:true, plugins:{legend:{display:false}}, scales:{x:{display:true}, y:{display:true}} }
+    });
+  }
+
+  /* ===========================
+     Reverse geocode to nearest water/coast
+     (Using OpenStreetMap Nominatim)
+     =========================== */
+  async function reverseGeocode(lat, lon){
+    // Nominatim reverse: ask for the 'ocean' if possible, otherwise nearest water.
+    // We'll call with zoom=10..15 to attempt to get a coastal name.
+    try {
+      // Try to find an 'ocean' or 'sea' by asking for zoom 5-10 first
+      const base = 'https://nominatim.openstreetmap.org/reverse';
+      const url = base + `?format=jsonv2&lat=${lat}&lon=${lon}&zoom=10&addressdetails=1&extratags=1`;
+      const r = await fetch(url, { headers:{ 'Accept-Language': 'en' }});
+      if(!r.ok) throw new Error('Reverse geocode failed');
+      const data = await r.json();
+      // Examine response: if it's a water body (ocean/sea) or includes "coastline".
+      // Nominatim returns 'name' or 'display_name' and address fields.
+      let candidate = null;
+      if(data && data.name) candidate = data.name;
+      if(!candidate && data && data.display_name) candidate = data.display_name.split(',')[0];
+      // Fallback to a more general reverse with zoom=6 if the first didn't identify
+      if(!candidate && data && data.address && (data.address.ocean || data.address.water || data.address.coastline)) {
+        candidate = data.address.ocean || data.address.water || data.address.coastline;
+      }
+      // If still no good candidate, just return "Coast near [city/state]" using nearest place
+      if(!candidate){
+        const place = (data && data.address && (data.address.city || data.address.town || data.address.village || data.address.county)) || null;
+        candidate = place ? `Coast near ${place}` : `Coast near ${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+      }
+      return { name: candidate, display: data.display_name || '' };
+    } catch (err){
+      console.warn('Reverse geocode error', err);
+      return { name:`Coast near ${lat.toFixed(2)}, ${lon.toFixed(2)}`, display: '' };
+    }
+  }
+
+  /* ===========================
+     Tide API: WorldTides (recommended)
+     Fallback: Mock generator
+     =========================== */
+
+  // convert ISO days to seconds
+  function secs(days){ return days*24*3600; }
+
+  // Fetch tide heights/times from WorldTides
+  async function fetchTidesWorldTides(lat, lon, apiKey){
+    // We'll request 48 hours of heights and predicted extreme times (depending on key plan)
+    // Start at now, length 48h
+    const now = Math.floor(Date.now()/1000);
+    const length = 48 * 3600;
+    // heights endpoint
+    // API docs expect parameters: heights&extremes&lat=&lon=&start=&length=&key=
+    const base = `https://www.worldtides.info/api`;
+    const url = `${base}?heights&extremes&lat=${lat}&lon=${lon}&start=${now}&length=${length}&key=${encodeURIComponent(apiKey)}`;
+    const r = await fetch(url);
+    if(!r.ok) throw new Error('WorldTides request failed: ' + r.status);
+    const data = await r.json();
+    // expected fields: heights: [{date:.., height:..}], extremes: [{date:.., height:.., type: 'High'|'Low'}]
+    return data;
+  }
+
+  // Mock tide data generator (simple sine-based)
+  function mockTides(lat, lon){
+    const now = Math.floor(Date.now()/1000);
+    const points = [];
+    for(let i=0;i<=48;i+=1){
+      const t = now + i*3600;
+      // Period ~12.4 hours => frequency
+      const period = 12.42*3600;
+      const phase = ((t/period) % 1) * Math.PI*2;
+      const base = 1.5; // mean sea level
+      const amp = 1.0 + (Math.abs(Math.sin(lat/50)) * 0.6); // vary amplitude by lat a bit
+      const h = base + Math.sin(phase) * amp;
+      points.push({t, h: Math.round(h*100)/100});
+    }
+    // derive extremes (naive: local maxima/minima)
+    const extremes = [];
+    for(let i=1;i<points.length-1;i++){
+      if(points[i].h > points[i-1].h && points[i].h > points[i+1].h){
+        extremes.push({date: moment.unix(points[i].t).utc().format(), height: points[i].h, type: 'High'});
+      } else if(points[i].h < points[i-1].h && points[i].h < points[i+1].h){
+        extremes.push({date: moment.unix(points[i].t).utc().format(), height: points[i].h, type: 'Low'});
+      }
+    }
+    return {heights: points.map(p=>({date: moment.unix(p.t).utc().format(), height: p.h})), extremes};
+  }
+
+  /* ===========================
+     Utilities to find next high/low
+     =========================== */
+  function parseWorldTidesResponse(data){
+    // Normalize to {heights: [{date, height}], extremes: [{date, height, type}]}
+    if(!data) return null;
+    if(data.heights && data.extremes) return data;
+    return null;
+  }
+  function findNextExtremes(extremes){
+    const now = moment().utc();
+    const upcoming = extremes
+      .map(e => ({...e, m: moment(e.date).utc()}))
+      .filter(e => e.m.isAfter(now))
+      .sort((a,b)=> a.m - b.m);
+    return upcoming.slice(0,6);
+  }
+
+  /* ===========================
+     Recommendations & novel features
+     - Tide Window Recommendation (activity suggestions)
+     - Cached quick mode (uses last cached data)
+     =========================== */
+  function generateRecommendation(extremes){
+    if(!extremes || extremes.length===0) return 'No tide data available for recommendations.';
+    // Find next low tide and next high tide
+    const nextLow = extremes.find(e => e.type.toLowerCase().startsWith('low'));
+    const nextHigh = extremes.find(e => e.type.toLowerCase().startsWith('high'));
+    const parts = [];
+    if(nextLow){
+      const lowTimeLocal = moment(nextLow.date).tz(appState.timezone);
+      parts.push(`Next low tide at ${lowTimeLocal.format('LLL')}. Beachcombing is often best around ±1 hour of low tide.`);
+    }
+    if(nextHigh){
+      const highTimeLocal = moment(nextHigh.date).tz(appState.timezone);
+      parts.push(`Next high tide at ${highTimeLocal.format('LLL')}. Swimming / watersports are usually best near high tide but consider local currents.`);
+    }
+    // Suggest 'safe window' = between 1 hour after low till 2 hours before next high (naive)
+    if(nextLow && nextHigh){
+      const lowM = moment(nextLow.date).tz(appState.timezone);
+      const highM = moment(nextHigh.date).tz(appState.timezone);
+      const start = lowM.clone().subtract(0, 'hours'); // immediately at low
+      const end = highM.clone().subtract(2, 'hours');
+      if(end.isAfter(start)){
+        parts.push(`Recommended activity window: ${start.format('LT')} — ${end.format('LT')} (${appState.timezone}).`);
+      }
+    }
+    parts.push('Tip: local conditions (currents, rocks) matter — check local warnings before entering the water.');
+    return parts.join(' ');
+  }
+
+  /* ===========================
+     Main flow
+     =========================== */
+
+  async function updateUIWithTides(normData){
+    // normData: {heights: [{date,height}], extremes: [{date,height,type}]}
+    if(!normData){ setStatus('No tide data available.'); return; }
+    // Save to cache
+    localStorage.setItem(LS_CACHE_KEY, JSON.stringify({ts:Date.now(), data: normData}));
+    appState.cachedTideResponse = normData;
+
+    // Build extremes list (convert date strings to unix)
+    const extremes = (normData.extremes || []).map(e => ({...e, unix: moment(e.date).utc().unix()}));
+
+    // find next upcoming
+    const nowUnix = Math.floor(Date.now()/1000);
+    const upcoming = extremes.filter(e => e.unix > nowUnix).sort((a,b)=>a.unix-b.unix);
+    // Update tide list
+    TIDE_LIST.innerHTML = '';
+    if(upcoming.length === 0){
+      TIDE_LIST.innerHTML = '<div class="small">No upcoming tide events in the fetched window.</div>';
+    } else {
+      upcoming.slice(0,6).forEach(ev => {
+        const evDiv = document.createElement('div');
+        evDiv.className = 'event ' + (ev.type.toLowerCase().startsWith('high') ? 'high' : 'low');
+        evDiv.innerHTML = `<div><div style="font-weight:600">${ev.type} tide</div><div class="small">${fmtShort(ev.unix)} • ${ev.height !== undefined ? ev.height + ' m' : ''}</div></div>
+          <div class="small">${timeUntil(ev.unix)}</div>`;
+        TIDE_LIST.appendChild(evDiv);
+      });
+    }
+
+    // Next tide and time-until
+    const next = upcoming[0];
+    if(next){
+      NEXT_IN.textContent = `${next.type} at ${fmtShort(next.unix)} • ${timeUntil(next.unix)}`;
+    } else {
+      NEXT_IN.textContent = 'No tide soon';
+    }
+
+    // draw chart from heights
+    const heights = (normData.heights || []).map(h => ({t: moment(h.date).utc().unix(), h: h.height}));
+    drawChart(heights.slice(0, 48)); // show 48 points
+
+    // Recommendation
+    RECOMM.textContent = generateRecommendation(upcoming);
+
+    setStatus('Tide data updated.');
+  }
+
+  function timeUntil(unix){
+    const now = moment().tz(appState.timezone);
+    const then = moment.unix(unix).tz(appState.timezone);
+    const diffMs = then.diff(now);
+    if(diffMs <= 0) return 'now';
+    const dur = moment.duration(diffMs);
+    const parts = [];
+    if(dur.days()>0) parts.push(dur.days() + 'd');
+    if(dur.hours()>0) parts.push(dur.hours() + 'h');
+    if(dur.minutes()>0) parts.push(dur.minutes() + 'm');
+    return parts.slice(0,2).join(' ');
+  }
+
+  /* ===========================
+     Full update: get or use location -> reverse geocode -> fetch tides -> update UI
+     =========================== */
+  async function fullUpdate(useSaved=false){
+    setStatus('Fetching location...');
+    try {
+      let lat, lon;
+      const saved = localStorage.getItem(LS_LOC_KEY);
+      if(useSaved && saved){
+        const s = JSON.parse(saved);
+        lat = s.lat; lon = s.lon;
+        setStatus('Using saved location.');
+      } else {
+        // Request geolocation
+        const pos = await new Promise((resolve, reject) => {
+          if(!navigator.geolocation) return reject(new Error('Geolocation unsupported'));
+          navigator.geolocation.getCurrentPosition(resolve, err => reject(err), {enableHighAccuracy:false, timeout:15000});
+        }).catch(err=>{
+          // If error, fallback to saved if present
+          if(saved){
+            const s = JSON.parse(saved);
+            lat = s.lat; lon = s.lon;
+            setStatus('Location permission denied or timed out. Using saved location.');
+            return null;
+          } else {
+            throw err;
+          }
+        });
+        if(pos){
+          lat = pos.coords.latitude; lon = pos.coords.longitude;
+          // persist
+          localStorage.setItem(LS_LOC_KEY, JSON.stringify({lat, lon, ts:Date.now()}));
+        } else {
+          // pos null means used saved
+        }
+      }
+
+      if(!lat || !lon) throw new Error('No location available.');
+
+      appState.lat = lat; appState.lon = lon;
+
+      // Place markers on map
+      userMarker.setLatLng([lat, lon]).bindPopup('You').openPopup();
+      map.setView([lat, lon], 10);
+
+      setStatus('Reverse geocoding to find nearest coast...');
+      const r = await reverseGeocode(lat, lon);
+      appState.coastName = r.name;
+      COAST_NAME.textContent = r.name || 'Nearest coast';
+      COAST_LOC.textContent = r.display || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+
+      // Place coast marker at same location (we don't have the precise coastline coordinate from simple reverse)
+      coastMarker.setLatLng([lat, lon]).bindPopup(r.name || 'Coast');
+
+      // fetch/compute tides
+      setStatus('Fetching tide times...');
+      const wtdKey = WTD_KEY_INPUT.value.trim() || null;
+      let tideData = null;
+
+      if(wtdKey){
+        try {
+          const raw = await fetchTidesWorldTides(lat, lon, wtdKey);
+          tideData = parseWorldTidesResponse(raw);
+          // worldtides may return 'heights' objects with date/time strings; normalize to UTC strings
+          // If parse fails, fallback to mock
+          if(!tideData || !(tideData.heights && tideData.extremes)) {
+            console.warn('Unexpected WorldTides response, using mock.');
+            tideData = mockTides(lat, lon);
+          }
+        } catch (err){
+          console.error('WorldTides call failed:', err);
+          setStatus('WorldTides API failed; using cached or mock data. (Paste a valid API key for live data)');
+          // try cached
+          const cached = localStorage.getItem(LS_CACHE_KEY);
+          if(cached){
+            const parsed = JSON.parse(cached);
+            tideData = parsed.data;
+            setStatus('Using cached tide data.');
+          } else {
+            tideData = mockTides(lat, lon);
+          }
+        }
+      } else {
+        // no key: try cached
+        const cached = localStorage.getItem(LS_CACHE_KEY);
+        if(cached){
+          const parsed = JSON.parse(cached);
+          tideData = parsed.data;
+          setStatus('Using cached tide data (no API key provided).');
+        } else {
+          tideData = mockTides(lat, lon);
+          setStatus('No API key provided — using simulated tide data for demo.');
+        }
+      }
+
+      // Normalize data: worldtides has 'extremes' (date in ISO UTC), heights similarly.
+      // For our UI we want extremes: {date, height, type}
+      let normalized = {heights:[], extremes:[]};
+      if(tideData.heights){
+        normalized.heights = tideData.heights.map(h=>({date: h.date, height: h.height}));
+      }
+      if(tideData.extremes){
+        normalized.extremes = tideData.extremes.map(e => {
+          // some APIs use 'type' or 'tide' etc.
+          return { date: e.date || e.timestamp || e.time, height: e.height || e.h || null, type: e.type || e.tide || (e.height && (e.height>0 ? 'High' : 'Low')) };
+        });
+      }
+      // Update global cache
+      appState.cachedTideResponse = normalized;
+
+      // Update now time every second
+      if(window._nowInterval) clearInterval(window._nowInterval);
+      function updateNow(){
+        NOW.textContent = moment().tz(appState.timezone).format('llll');
+      }
+      updateNow();
+      window._nowInterval = setInterval(updateNow, 1000);
+
+      // Update UI with tide data
+      await updateUIWithTides(normalized);
+
+    } catch (err){
+      console.error(err);
+      setStatus('Error: ' + (err.message || err));
+      COAST_NAME.textContent = 'Location unavailable';
+      COAST_LOC.textContent = '';
+    }
+  }
+
+  /* ===========================
+     Buttons & interactions
+     =========================== */
+  document.getElementById('refresh').addEventListener('click', ()=> fullUpdate(false));
+  document.getElementById('use-last').addEventListener('click', ()=> fullUpdate(true));
+  document.getElementById('clear-last').addEventListener('click', ()=>{
+    localStorage.removeItem(LS_LOC_KEY);
+    localStorage.removeItem(LS_CACHE_KEY);
+    setStatus('Saved location and cached tide data cleared.');
+    alert('Saved location and tide cache cleared.');
+  });
+
+  // On load: try to load saved key from session (do not persist in localStorage)
+  window.addEventListener('load', async ()=>{
+    setStatus('Starting...');
+    // If there is a stored last location, use it immediately for faster UI
+    const saved = localStorage.getItem(LS_LOC_KEY);
+    if(saved){
+      try {
+        const s = JSON.parse(saved);
+        appState.lat = s.lat; appState.lon = s.lon;
+        userMarker.setLatLng([s.lat, s.lon]);
+        map.setView([s.lat, s.lon], 8);
+        COAST_NAME.textContent = 'Using saved location…';
+        COAST_LOC.textContent = `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`;
+      } catch(e){}
+    }
+    await fullUpdate(false);
+  });
+
+  </script>
+</body>
+</html>
